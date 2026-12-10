@@ -144,6 +144,7 @@
         <div class="swatches" id="cust-colors"></div>
         <select id="cust-mode" title="Motion"></select>
         <select id="cust-effect" title="Animation"></select>
+        <select id="cust-font" title="Font"></select>
         <span class="spacer"></span>
         <button class="ghost small" id="cust-save" disabled>Save as message</button>
       </div>
@@ -264,7 +265,7 @@ async function api(method, path, body) {
   S = data; return data;
 }
 const CUSTOM = "__custom__";
-let custom = { text: "", color: "white", mode: "auto", effect: "none", speed: 512 };
+let custom = { text: "", color: "white", mode: "auto", effect: "none", speed: 512, font: "" };  // "" = default font
 const presetById = (id) => id === CUSTOM
   ? (S.override?.preset === CUSTOM ? S.override.custom : undefined)
   : S.presets.find((p) => p.id === id);
@@ -274,11 +275,16 @@ const presetName = (id) => id === OFF ? "Sign off"
 const modeLabel = (m) => m === "auto" ? "Auto (scroll if too long)" : m;
 const cssColor = (c) => `var(--c-${c})`;
 function previewSrc(p) {
-  if (!p) return "/api/preview.gif?id=" + OFF;
+  // v changes on every server restart, so browsers don't reuse previews drawn by older code
+  const v = "&v=" + S.options.render_version;
+  if (!p) return "/api/preview.gif?id=" + OFF + v;
   const q = new URLSearchParams({ text: p.text, color: p.color, effect: p.effect, mode: p.mode, speed: p.speed });
   if (p.media) q.set("media", p.media);
-  return "/api/preview.gif?" + q;
+  if (p.font) q.set("font", p.font);
+  return "/api/preview.gif?" + q + v;
 }
+const fontOptions = (selected) => S.options.fonts.map((f) =>
+  el("option", { value: f.id, selected: (selected || S.options.default_font) === f.id }, f.label));
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 function fmtUntil(iso) {
   const d = new Date(iso), today = new Date();
@@ -341,6 +347,7 @@ function renderCustom() {
   $("cust-mode").disabled = custom.effect !== "none";
   $("cust-effect").replaceChildren(...S.options.effects.map((x) =>
     el("option", { value: x, selected: custom.effect === x }, x === "none" ? "No animation" : x)));
+  $("cust-font").replaceChildren(...fontOptions(custom.font));
   updateCustomPreview();
 }
 function updateCustomPreview() {
@@ -357,6 +364,7 @@ $("cust-text").oninput = (e) => {
 };
 $("cust-mode").onchange = (e) => { custom.mode = e.target.value; updateCustomPreview(); };
 $("cust-effect").onchange = (e) => { custom.effect = e.target.value; renderCustom(); };
+$("cust-font").onchange = (e) => { custom.font = e.target.value; updateCustomPreview(); };
 $("cust-form").onsubmit = (e) => { e.preventDefault(); if (custom.text.trim()) setOverride(CUSTOM); };
 $("cust-save").onclick = () => {
   const t = custom.text.trim();
@@ -497,6 +505,8 @@ function renderMsgs() {
       isVid || isImg ? null : el("div", { class: "row" },
         el("label", {}, "Animation", el("select", { onchange: (e) => change((p) => (p.effect = e.target.value)) },
           S.options.effects.map((x) => el("option", { value: x, selected: p.effect === x }, x === "none" ? "None (text)" : x)))),
+        el("label", {}, "Font", el("select", { onchange: (e) => change((p) => (p.font = e.target.value)) },
+          fontOptions(p.font))),
         p.effect === "none"
           ? el("label", {}, "Motion", el("select", { onchange: (e) => change((p) => (p.mode = e.target.value)) },
               S.options.modes.map((x) => el("option", { value: x, selected: p.mode === x }, modeLabel(x)))))
@@ -659,7 +669,8 @@ $("btn-add-rule").onclick = () => {
 };
 $("default").onchange = async (e) => { await api("PUT", "/api/settings", { default: e.target.value }); renderStatus(); };
 $("btn-add-msg").onclick = () => {
-  drafts.push({ id: slug("message"), name: "New message", text: "Hello", color: "white", effect: "none", mode: "auto", speed: 512 });
+  drafts.push({ id: slug("message"), name: "New message", text: "Hello", color: "white", effect: "none", mode: "auto", speed: 512,
+                font: S.options.default_font });
   renderMsgs();
 };
 $("bright-on").onchange = async (e) => {

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from PIL import Image, ImageDraw
 
 import ledsign
 import video
-from ledsign import COLORS, EFFECTS, HEIGHT, MODES, WIDTH, Sign
+from ledsign import COLORS, DEFAULT_FONT, EFFECTS, FONTS, HEIGHT, MODES, WIDTH, Sign
 
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE / "data" / "config.json"
@@ -32,6 +33,9 @@ MAX_UPLOAD = 300 * 1024 * 1024
 # milliseconds per frame. Recalibrate here once measured on the real sign.
 SPEED_MS = 1.0
 HOST, PORT = "127.0.0.1", int(os.environ.get("SIGND_PORT", "8765"))
+# Added to preview URLs by the web page. Browsers cache previews for an hour,
+# so a new value on each restart makes them fetch fresh ones after code changes.
+RENDER_VERSION = str(int(datetime.now().timestamp()))
 TICK_SECONDS = 15
 OFF = "__off__"        # pseudo-preset: turn the display off
 CUSTOM = "__custom__"  # pseudo-preset: one-off text stored inside the override
@@ -123,7 +127,7 @@ def find_preset(cfg: dict, pid: str) -> dict | None:
 def content_key(preset: dict | None) -> str:
     if preset is None:
         return OFF
-    fields = ("text", "color", "effect", "mode", "speed", "media")
+    fields = ("text", "color", "effect", "mode", "speed", "media", "font")
     return json.dumps({k: preset.get(k) for k in fields}, sort_keys=True)
 
 
@@ -136,7 +140,7 @@ def effective_mode(p: dict) -> str:
         if p.get("effect") == "image":
             width = preset_frames(p)[0].width
         else:
-            width = ledsign.text_width(p["text"])
+            width = ledsign.text_width(p["text"], p.get("font", DEFAULT_FONT))
         return "static" if width <= WIDTH else "left"
     return mode
 
@@ -151,9 +155,10 @@ def preset_frames(p: dict) -> list[Image.Image]:
     if p.get("effect") == "image":   # one picture, possibly wider than the panel
         with Image.open(media_path(p["media"])) as im:
             return [im.convert("RGB")]
+    font = p.get("font", DEFAULT_FONT)  # messages saved before fonts existed have none
     if p.get("effect", "none") != "none":
-        return ledsign.effect_frames(p["text"], p["effect"], p["color"])
-    return [ledsign.render_text(p["text"], p["color"], center=True)]
+        return ledsign.effect_frames(p["text"], p["effect"], p["color"], font)
+    return [ledsign.render_text(p["text"], p["color"], center=True, font=font)]
 
 
 def _scroll_frames(img: Image.Image, mode: str, step: int = 2) -> list[Image.Image]:
@@ -221,6 +226,7 @@ class Daemon:
         self.wake = asyncio.Event()
         self.disconnected = asyncio.Event()
         self.retry_now = asyncio.Event()     # set to skip the reconnect backoff wait
+        self.lost_silently = False   # link died without a disconnect callback
         self.conn_state = "connecting"
         self.last_error: str | None = None
         self.shown_key: str | None = None    # what we last put on the sign
@@ -267,6 +273,15 @@ class Daemon:
             except Exception as e:  # noqa: BLE001
                 self.conn_state = "disconnected"
                 self.last_error = f"{type(e).__name__}: {e}"
+                if self.lost_silently:
+                    # After a silent drop, macOS can keep holding the link, so
+                    # the sign stops advertising and every retry fails with
+                    # "not found". Only ending the process releases it, so
+                    # restart in place (same PID, same terminal).
+                    log.warning("connect failed after a silent drop (%s); restarting signd",
+                                self.last_error)
+                    logging.shutdown()
+                    os.execv(sys.executable, [sys.executable, *sys.argv])
                 log.warning("connect failed: %s (retry in %ss)", self.last_error, backoff)
             try:
                 await self.sign.disconnect()
@@ -301,6 +316,13 @@ class Daemon:
             cfg["override"] = None
             save_config(cfg)
         if not self.sign.is_connected:
+            # macOS can drop the link during sleep without firing the
+            # disconnect callback, which would leave connection_loop waiting
+            # forever. Treat it as a disconnect so the loop reconnects.
+            if self.conn_state == "connected":
+                log.warning("sign connection lost without notice; reconnecting")
+                self.lost_silently = True
+                self._disconnected()
             return
         async with self.lock:
             want = resolve(cfg, now())
@@ -328,7 +350,8 @@ class Daemon:
                     elif preset.get("effect", "none") != "none":
                         await self.sign.show_animation(preset_frames(preset), int(preset.get("speed", 512)))
                     else:
-                        await self.sign.show_text(preset["text"], preset["color"], effective_mode(preset))
+                        await self.sign.show_text(preset["text"], preset["color"], effective_mode(preset),
+                                                  preset.get("font", DEFAULT_FONT))
                 self.shown_key = key
                 self.shown_preset = want["preset"]
                 self.shown_at = now().isoformat(timespec="seconds")
@@ -348,7 +371,9 @@ class Daemon:
             "error": self.last_error,
             "now": now().isoformat(timespec="seconds"),
             "options": {"colors": [c for c in COLORS if c != "black"],
-                        "effects": ["none", *EFFECTS], "modes": ["auto", *MODES]},
+                        "effects": ["none", *EFFECTS], "modes": ["auto", *MODES],
+                        "fonts": [{"id": k, "label": v[0]} for k, v in FONTS.items()],
+                        "default_font": DEFAULT_FONT, "render_version": RENDER_VERSION},
         }
 
 
@@ -375,6 +400,9 @@ def _validate_preset(p: dict) -> dict:
         return out
     if out["effect"] not in ("none", *EFFECTS):
         raise ValueError(f"bad effect {out['effect']}")
+    out["font"] = p.get("font") or DEFAULT_FONT
+    if out["font"] not in FONTS:
+        raise ValueError(f"bad font {out['font']}")
     if out["mode"] not in MODES and out["mode"] != "auto":
         raise ValueError(f"bad mode {out['mode']}")
     if not out["text"].strip():
