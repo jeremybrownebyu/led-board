@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -27,28 +28,22 @@ CONFIG_PATH = Path(__file__).resolve().parent / "data" / "config.json"
 CHAR_UUID = "0000fff1-0000-1000-8000-00805f9b34fb"
 
 WIDTH, HEIGHT = 96, 16
-FONT_SIZE = 14
-FONT_CANDIDATES = [
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",       # Debian/Ubuntu
-    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",     # Fedora
-    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",                   # Arch
-    "/Library/Fonts/Arial Bold.ttf",                              # macOS
-    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",          # macOS
-    "C:/Windows/Fonts/arialbd.ttf",                               # Windows
-]
-
-
-def _find_font() -> str:
-    env = os.environ.get("LEDSIGN_FONT")
-    if env:
-        return env
-    for f in FONT_CANDIDATES:
-        if Path(f).exists():
-            return f
-    raise SystemExit("No bold TrueType font found; set LEDSIGN_FONT=/path/to/font.ttf")
-
-
-FONT_PATH = _find_font()
+# Bitmap fonts bundled in fonts/ (see fonts/README.md for sources and licences).
+# key -> (menu label, file name without .pil/.pbm)
+FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+FONTS = {
+    "light": ("Light", "ark-pixel-12"),
+    "light-alt": ("Light (alt)", "cozette"),
+    "small": ("Small", "spleen-6x12"),
+    "bold": ("Bold", "spleen-8x16"),
+}
+DEFAULT_FONT = "light"
+LETTER_GAP = 1   # blank LED columns between letters
+SPACE_WIDTH = 4  # blank LED columns for a space between words
+# Pillow's bitmap fonts only hold Latin-1, so swap common "smart" punctuation
+# for plain equivalents instead of letting it vanish.
+_PLAIN = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
+                        "–": "-", "—": "-", "…": "..."})
 
 
 def default_address() -> str | None:
@@ -107,34 +102,84 @@ def chunk_data(data: bytes, cmd: int) -> list[bytes]:
     return chunks
 
 
+@functools.lru_cache(maxsize=None)
+def _font(key: str) -> tuple[ImageFont.ImageFont, int]:
+    """Load a bundled font and the y offset that centres it vertically.
+
+    The offset centres tall letters plus descenders ("Hdlgjy"), and is the
+    same for every letter so they share a baseline. It moves down only if a
+    lowercase accent (é, ü, ñ) would run off the top. Accented capitals
+    (Å, É) may lose their top row or two: keeping room for them would push
+    every ordinary message off-centre.
+    """
+    if key not in FONTS:
+        raise ValueError(f"unknown font {key!r}; choose from {', '.join(FONTS)}")
+    font = ImageFont.load(str(FONTS_DIR / f"{FONTS[key][1]}.pil"))
+
+    def lit_rows(s: str) -> tuple[int, int]:
+        # measured on drawn dots, not the font's cell size, which includes blank rows
+        img = Image.new("1", (200, 3 * HEIGHT), 0)
+        ImageDraw.Draw(img).text((0, HEIGHT), s, font=font, fill=1)
+        _, top, _, bottom = img.getbbox()
+        return top - HEIGHT, bottom - HEIGHT
+
+    top, bottom = lit_rows("Hdlgjy")
+    y = (HEIGHT - (bottom - top)) // 2 - top
+    accent_top = lit_rows("éüñ")[0] + y
+    return font, y - min(0, accent_top)
+
+
+@functools.lru_cache(maxsize=4096)
+def _glyph(ch: str, key: str) -> Image.Image | None:
+    """One character as a HEIGHT-tall mask cropped to its lit columns
+    (None if it lights nothing, e.g. a space or a character the font lacks)."""
+    font, y = _font(key)
+    img = Image.new("1", (40, HEIGHT), 0)
+    ImageDraw.Draw(img).text((10, y), ch, font=font, fill=1)
+    box = img.getbbox()
+    return None if box is None else img.crop((box[0], 0, box[2], HEIGHT))
+
+
+def _layout(text: str, font: str) -> tuple[list[tuple[int, int, Image.Image]], int]:
+    """Place letters with exactly LETTER_GAP blank columns between them.
+
+    Returns ([(x, character index, mask), ...], total width). The font's own
+    spacing is ignored: it rounds unevenly at this size.
+    """
+    placed, x, prev_letter = [], 0, False
+    for i, ch in enumerate(text.translate(_PLAIN)):
+        g = _glyph(ch, font)
+        if g is None:
+            x += SPACE_WIDTH
+            prev_letter = False
+            continue
+        if prev_letter:
+            x += LETTER_GAP
+        placed.append((x, i, g))
+        x += g.width
+        prev_letter = True
+    return placed, (placed[-1][0] + placed[-1][2].width if placed else 0)
+
+
 def render_text(text: str, color: str | list[str] = "red", center: bool = True,
-                font_size: int = FONT_SIZE) -> Image.Image:
+                font: str = DEFAULT_FONT) -> Image.Image:
     """Render text to a 1-bit-per-channel RGB image HEIGHT px tall.
 
     `color` is one colour name, or a list cycled across the characters.
+    `font` is a key of FONTS.
     """
     colors = [color] if isinstance(color, str) else color
-    font = ImageFont.truetype(FONT_PATH, font_size)
-    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    left, top, right, bottom = probe.textbbox((0, 0), text, font=font)
-    text_w = right - left
-    width = max(WIDTH, text_w) if center else text_w
+    placed, text_w = _layout(text, font)
+    width = max(WIDTH, text_w) if center else max(1, text_w)
     img = Image.new("RGB", (width, HEIGHT), COLORS["black"])
-    draw = ImageDraw.Draw(img)
-    draw.fontmode = "1"  # no anti-aliasing: each LED is on or off
-    x0 = (width - text_w) // 2 - left
-    y = (HEIGHT - (bottom - top)) // 2 - top
-    for i, ch in enumerate(text):
-        # position each char by the advance of the prefix, so kerning matches
-        x = x0 + probe.textlength(text[:i], font=font)
-        draw.text((x, y), ch, font=font, fill=COLORS[colors[i % len(colors)]])
+    x0 = (width - text_w) // 2
+    for x, i, mask in placed:
+        img.paste(COLORS[colors[i % len(colors)]], (x0 + x, 0, x0 + x + mask.width, HEIGHT), mask)
     return img
 
 
-def text_width(text: str, font_size: int = FONT_SIZE) -> int:
-    font = ImageFont.truetype(FONT_PATH, font_size)
-    left, _, right, _ = ImageDraw.Draw(Image.new("RGB", (1, 1))).textbbox((0, 0), text, font=font)
-    return right - left
+def text_width(text: str, font: str = DEFAULT_FONT) -> int:
+    return _layout(text, font)[1]
 
 
 def pack_pixels(img: Image.Image) -> bytes:
@@ -189,17 +234,18 @@ def _border(img: Image.Image, phase: int, color: str, spacing: int = 4) -> None:
             img.putpixel(p, COLORS[color])
 
 
-def effect_frames(text: str, effect: str, color: str = "red") -> list[Image.Image]:
+def effect_frames(text: str, effect: str, color: str = "red",
+                  font: str = DEFAULT_FONT) -> list[Image.Image]:
     if effect == "blink":
-        return [render_text(text, color), Image.new("RGB", (WIDTH, HEIGHT))]
+        return [render_text(text, color, font=font), Image.new("RGB", (WIDTH, HEIGHT))]
     if effect == "rainbow":   # colours march through the letters
-        return [render_text(text, RAINBOW[f:] + RAINBOW[:f]) for f in range(len(RAINBOW))]
+        return [render_text(text, RAINBOW[f:] + RAINBOW[:f], font=font) for f in range(len(RAINBOW))]
     if effect == "cycle":     # whole word changes colour
-        return [render_text(text, c) for c in RAINBOW]
-    if effect == "marquee":   # chasing lights around a smaller word
+        return [render_text(text, c, font=font) for c in RAINBOW]
+    if effect == "marquee":   # chasing lights around the word
         frames = []
         for f in range(4):
-            img = render_text(text, color, font_size=11)
+            img = render_text(text, color, font=font)
             _border(img, f, "yellow" if color != "yellow" else "white")
             frames.append(img)
         return frames
@@ -293,8 +339,8 @@ class Sign:
         await self.simple(CMD_SWITCH, 1 if on else 0)
 
     async def show_text(self, text: str, color: str = "red",
-                        mode: str = "static") -> None:
-        await self.show_image(render_text(text, color, center=True), mode, label=text)
+                        mode: str = "static", font: str = DEFAULT_FONT) -> None:
+        await self.show_image(render_text(text, color, center=True, font=font), mode, label=text)
 
     async def show_image(self, img: Image.Image, mode: str = "static",
                          label: str = "image") -> None:
@@ -352,10 +398,12 @@ async def _main() -> None:
     t.add_argument("text")
     t.add_argument("--color", default="red", choices=[c for c in COLORS if c != "black"])
     t.add_argument("--mode", default="static", choices=list(MODES))
+    t.add_argument("--font", default=DEFAULT_FONT, choices=list(FONTS))
     an = sub.add_parser("anim", help="animated text effect")
     an.add_argument("text")
     an.add_argument("--effect", default="rainbow", choices=EFFECTS)
     an.add_argument("--color", default="red", choices=[c for c in COLORS if c != "black"])
+    an.add_argument("--font", default=DEFAULT_FONT, choices=list(FONTS))
     an.add_argument("--speed", type=int, default=512, help="frame delay (larger = slower)")
     an.add_argument("--preview", metavar="PNG", help="save frames to an image instead of sending")
     g = sub.add_parser("gif", help="play an animated GIF")
@@ -386,7 +434,7 @@ async def _main() -> None:
         return
     frames = None
     if a.cmd == "anim":
-        frames = effect_frames(a.text, a.effect, a.color)
+        frames = effect_frames(a.text, a.effect, a.color, a.font)
         if a.preview:  # stack frames vertically, scaled up, for a quick look
             sheet = Image.new("RGB", (WIDTH, HEIGHT * len(frames) + len(frames) - 1), (40, 40, 40))
             for i, f in enumerate(frames):
@@ -399,7 +447,7 @@ async def _main() -> None:
         if frames is not None:
             await s.show_animation(frames, a.speed)
         elif a.cmd == "text":
-            await s.show_text(a.text, a.color, a.mode)
+            await s.show_text(a.text, a.color, a.mode, a.font)
         elif a.cmd == "brightness":
             await s.set_brightness(a.level)
         elif a.cmd == "speed":
