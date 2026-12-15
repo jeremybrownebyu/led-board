@@ -16,9 +16,14 @@ The fonts' own letter spacing is not used. `ledsign.py` trims each letter to its
 lit dots and puts exactly one blank column between letters (four for a space),
 so the gaps are even.
 
-Pillow's bitmap format keeps only the first 256 characters (Latin-1), so
-accented Western European letters work but other scripts and emoji do not.
-`ledsign.py` swaps curly quotes and dashes for plain ones before drawing.
+Pillow's bitmap format keeps only the first 256 characters (Latin-1), so the
+bitmap fonts cover accented Western European letters and nothing else.
+`ledsign.py` swaps curly quotes and dashes for plain ones before drawing. Any
+other character a bitmap font lacks (→, €, Greek, ★…) is drawn from a system
+TrueType font instead: DejaVu Sans Bold on Linux, Arial Unicode on macOS, or the
+file in `$LEDSIGN_FALLBACK_FONT`. It is scaled to the bitmap font's capital
+height, so it sits on the same line but looks a little different. A character
+neither font has, such as a colour emoji, leaves a gap.
 
 Text is centred vertically on its tall letters and descenders. Lowercase
 accents (é, ü, ñ) always fit, but accented capitals can lose their top rows:

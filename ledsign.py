@@ -41,9 +41,21 @@ DEFAULT_FONT = "bold"
 LETTER_GAP = 1   # blank LED columns between letters
 SPACE_WIDTH = 4  # blank LED columns for a space between words
 # Pillow's bitmap fonts only hold Latin-1, so swap common "smart" punctuation
-# for plain equivalents instead of letting it vanish.
+# for plain equivalents, which match the font better than a fallback glyph.
 _PLAIN = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
                         "–": "-", "—": "-", "…": "..."})
+# Other characters the bitmap fonts lack (→, €, Greek, ★…) are drawn from this
+# TrueType font, scaled to the bitmap font's capital height. Characters it lacks
+# too, such as colour emoji, are left as a gap.
+FALLBACK_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",       # Debian/Ubuntu
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",     # Fedora
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",                   # Arch
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",       # macOS
+    "C:/Windows/Fonts/seguisym.ttf",                              # Windows
+]
+FALLBACK_FONT = os.environ.get("LEDSIGN_FALLBACK_FONT") or next(
+    (f for f in FALLBACK_CANDIDATES if Path(f).exists()), None)
 
 def default_address() -> str | None:
     """Sign address from $LEDSIGN_ADDRESS, else "address" in data/config.json."""
@@ -128,15 +140,54 @@ def _font(key: str) -> tuple[ImageFont.ImageFont, int]:
     return font, y - min(0, accent_top)
 
 
+def _draw_glyph(ch: str, font: ImageFont.ImageFont | ImageFont.FreeTypeFont,
+                y: int) -> Image.Image | None:
+    """`ch` as a HEIGHT-tall mask cropped to its lit columns, or None if it lights nothing."""
+    img = Image.new("1", (40, HEIGHT), 0)
+    draw = ImageDraw.Draw(img)
+    draw.fontmode = "1"  # no anti-aliasing: each LED is on or off
+    draw.text((10, y), ch, font=font, fill=1)
+    box = img.getbbox()
+    return None if box is None else img.crop((box[0], 0, box[2], HEIGHT))
+
+
+@functools.lru_cache(maxsize=None)
+def _fallback(key: str) -> tuple[ImageFont.FreeTypeFont, int, bytes | None] | None:
+    """FALLBACK_FONT sized so its capital "H" is as tall as the bitmap font's,
+    with the y offset that puts both on the same baseline. Also returns the
+    font's "missing character" box, to tell missing characters apart."""
+    if not FALLBACK_FONT:
+        return None
+    _, cap_top, _, base = _glyph("H", key).getbbox()
+    for size in range(6, 2 * HEIGHT):
+        font = ImageFont.truetype(FALLBACK_FONT, size)
+        _, top, _, bottom = font.getbbox("H")
+        if bottom - top >= base - cap_top:
+            break
+    y = base - bottom
+    missing = _draw_glyph("\U0010FFFD", font, y)  # private-use: in no font
+    return font, y, None if missing is None else missing.tobytes()
+
+
 @functools.lru_cache(maxsize=4096)
 def _glyph(ch: str, key: str) -> Image.Image | None:
     """One character as a HEIGHT-tall mask cropped to its lit columns
-    (None if it lights nothing, e.g. a space or a character the font lacks)."""
-    font, y = _font(key)
-    img = Image.new("1", (40, HEIGHT), 0)
-    ImageDraw.Draw(img).text((10, y), ch, font=font, fill=1)
-    box = img.getbbox()
-    return None if box is None else img.crop((box[0], 0, box[2], HEIGHT))
+    (None if it lights nothing, e.g. a space or a character no font has).
+
+    Characters the bitmap font lacks come from FALLBACK_FONT. Pillow's bitmap
+    fonts can't take anything outside Latin-1, so those never reach it."""
+    if ch.isspace():
+        return None
+    if ord(ch) < 256:
+        g = _draw_glyph(ch, *_font(key))
+        if g is not None:
+            return g
+    fb = _fallback(key)
+    if fb is None:
+        return None
+    font, y, missing = fb
+    g = _draw_glyph(ch, font, y)
+    return None if g is None or g.tobytes() == missing else g
 
 
 def _layout(text: str, font: str) -> tuple[list[tuple[int, int, Image.Image]], int]:
