@@ -14,7 +14,6 @@ import logging
 import os
 import subprocess
 import sys
-import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -38,8 +37,10 @@ HOST, PORT = "127.0.0.1", int(os.environ.get("SIGND_PORT", "8765"))
 # so a new value on each restart makes them fetch fresh ones after code changes.
 RENDER_VERSION = str(int(datetime.now().timestamp()))
 TICK_SECONDS = 15
-RESTART_AFTER = 3   # connect failures in a row before signd restarts itself
-STUCK_SECONDS = 180  # restart if not connected and no attempt has finished in this long
+CONNECT_TIMEOUT = 60  # seconds; a connect interrupted by macOS sleep can otherwise hang forever
+# macOS only: restart signd after this many connect failures in a row (see connection_loop)
+RESTART_ON_FAILURE = sys.platform == "darwin"
+RESTART_AFTER = 3
 OFF = "__off__"        # pseudo-preset: turn the display off
 CUSTOM = "__custom__"  # pseudo-preset: one-off text stored inside the override
 
@@ -231,7 +232,6 @@ class Daemon:
         self.retry_now = asyncio.Event()     # set to skip the reconnect backoff wait
         self.lost_silently = False   # link died without a disconnect callback
         self.failures = 0            # connect attempts failed in a row
-        self.last_attempt_done = time.monotonic()  # when a connect attempt last finished
         self.conn_state = "connecting"
         self.last_error: str | None = None
         self.shown_key: str | None = None    # what we last put on the sign
@@ -243,7 +243,6 @@ class Daemon:
 
     def _disconnected(self) -> None:
         log.warning("sign disconnected")
-        self.last_attempt_done = time.monotonic()  # start the watchdog clock now
         self.conn_state = "disconnected"
         self.disconnected.set()
 
@@ -272,11 +271,11 @@ class Daemon:
         while True:
             self.conn_state = "connecting"
             try:
-                await self.sign.connect()
+                await asyncio.wait_for(self.sign.connect(), CONNECT_TIMEOUT)
                 self.conn_state = "connected"
                 self.last_error = None
                 self.failures = 0
-                self.last_attempt_done = time.monotonic()
+                self.lost_silently = False
                 backoff = 5
                 # the sign may have been power-cycled or changed while we were away
                 self.shown_key = None
@@ -286,9 +285,9 @@ class Daemon:
                 await self.disconnected.wait()
             except Exception as e:  # noqa: BLE001
                 self.conn_state = "disconnected"
-                self.last_error = f"{type(e).__name__}: {e}"
+                self.last_error = (f"connect timed out after {CONNECT_TIMEOUT}s"
+                                   if isinstance(e, asyncio.TimeoutError) else f"{type(e).__name__}: {e}")
                 self.failures += 1
-                self.last_attempt_done = time.monotonic()
                 # On macOS a long-running process can get stuck unable to reach
                 # the sign: after a silent drop macOS may keep holding the link
                 # (so the sign stops advertising), and after long sleeps the
@@ -296,16 +295,16 @@ class Daemon:
                 # process sees the sign at once. Only a new process recovers, so
                 # restart in place (same PID, same terminal). After a silent
                 # drop do it at once; otherwise after RESTART_AFTER failures in
-                # a row. If the sign really is out of range, this just restarts
-                # every few minutes, which is harmless.
-                if self.lost_silently:
+                # a row. Linux (BlueZ) recovers without this, and there it would
+                # keep resetting the backoff while the sign is out of range.
+                if RESTART_ON_FAILURE and self.lost_silently:
                     self._restart(f"connect failed after a silent drop ({self.last_error})")
-                if self.failures >= RESTART_AFTER:
+                if RESTART_ON_FAILURE and self.failures >= RESTART_AFTER:
                     self._restart(f"connect failed {self.failures} times in a row ({self.last_error})")
                 log.warning("connect failed: %s (retry in %ss)", self.last_error, backoff)
             try:
-                await self.sign.disconnect()
-            except Exception:  # noqa: BLE001
+                await asyncio.wait_for(self.sign.disconnect(), 10)
+            except Exception:  # noqa: BLE001  (includes timing out)
                 pass
             self.retry_now.clear()
             try:
@@ -317,13 +316,6 @@ class Daemon:
     # -- scheduler: every tick (or when poked), make the sign match the plan
     async def schedule_loop(self) -> None:
         while True:
-            # Watchdog: a connect attempt interrupted by macOS sleep can hang
-            # forever (neither succeeding, failing nor timing out), so the
-            # failure counter in connection_loop never advances. This loop
-            # keeps running, so check from here and restart if stuck.
-            stuck = time.monotonic() - self.last_attempt_done
-            if self.address and self.conn_state != "connected" and stuck > STUCK_SECONDS:
-                self._restart(f"no connect attempt has finished in {stuck:.0f}s")
             try:
                 await self.apply()
             except Exception as e:  # noqa: BLE001

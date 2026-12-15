@@ -23,14 +23,14 @@
   5–10 minute sleep: it restarted and reconnected 5 seconds later.
 - Two more ways the app got stuck on macOS, both fixed 2026-12-11 in `signd.py`:
   - After a night away, the long-running app could no longer find the sign,
-    though a fresh `ledsign.py scan` found it at once. The app now restarts
-    after 3 failed connection attempts in a row (`RESTART_AFTER`), whatever the
-    cause. While the sign is out of range, this means a harmless restart every
-    couple of minutes.
+    though a fresh `ledsign.py scan` found it at once. On macOS the app now
+    restarts after 3 failed connection attempts in a row (`RESTART_AFTER`),
+    whatever the cause. While the sign is out of range, this means a restart
+    every couple of minutes. Linux doesn't restart (2026-12-15).
   - A connection attempt interrupted by sleep never finished, so it never
-    counted as a failure, and the app sat on "connecting" for 3 hours. A
-    watchdog in the schedule loop now restarts the app if no attempt has
-    finished in 3 minutes while disconnected (`STUCK_SECONDS`).
+    counted as a failure, and the app sat on "connecting" for 3 hours. Each
+    attempt now gives up after 60 seconds (`CONNECT_TIMEOUT`) and counts as a
+    failure. (This replaced a 3-minute watchdog on 2026-12-15.)
   Both were tested with a fake sign only so far.
 
 - Kerning: "a" and "e" in "Teaching" ran together, and gaps between letters
