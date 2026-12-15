@@ -7,10 +7,10 @@ original `.bdf` files with `convert.py`.
 
 | Menu name | Files | Font | Version | Licence |
 |---|---|---|---|---|
-| Light (default) | `ark-pixel-12.*` | [Ark Pixel](https://github.com/TakWolf/ark-pixel-font) 12px proportional, latin | 2026.11.10 | SIL OFL 1.1, `LICENSE-ark-pixel.txt` |
+| Light | `ark-pixel-12.*` | [Ark Pixel](https://github.com/TakWolf/ark-pixel-font) 12px proportional, latin | 2026.11.10 | SIL OFL 1.1, `LICENSE-ark-pixel.txt` |
 | Light (alt) | `cozette.*` | [Cozette](https://github.com/the-moonwitch/Cozette) | 1.30.0 | MIT, `LICENSE-cozette.txt` |
 | Small | `spleen-6x12.*` | [Spleen](https://github.com/fcambus/spleen) 6x12 | 2.3.0 | BSD 2-clause, `LICENSE-spleen.txt` |
-| Bold | `spleen-8x16.*` | [Spleen](https://github.com/fcambus/spleen) 8x16 | 2.3.0 | BSD 2-clause, `LICENSE-spleen.txt` |
+| Bold (default) | `spleen-8x16.*` | [Spleen](https://github.com/fcambus/spleen) 8x16 | 2.3.0 | BSD 2-clause, `LICENSE-spleen.txt` |
 
 The fonts' own letter spacing is not used. `ledsign.py` trims each letter to its
 lit dots and puts exactly one blank column between letters (four for a space),

@@ -37,7 +37,7 @@ FONTS = {
     "small": ("Small", "spleen-6x12"),
     "bold": ("Bold", "spleen-8x16"),
 }
-DEFAULT_FONT = "light"
+DEFAULT_FONT = "bold"
 LETTER_GAP = 1   # blank LED columns between letters
 SPACE_WIDTH = 4  # blank LED columns for a space between words
 # Pillow's bitmap fonts only hold Latin-1, so swap common "smart" punctuation

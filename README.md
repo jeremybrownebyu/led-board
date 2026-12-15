@@ -13,7 +13,7 @@ replaces it with a small service on a computer near the sign. The service:
 - **Gives one-click overrides with a duration**, such as "Out for 1 hour" or "Busy until end
   of day". When the override ends, the sign goes back to the schedule.
 - **Shows any text.** Messages too long for the panel scroll automatically.
-- **Has a choice of fonts:** Light (the default), Light (alt), Small and Bold. They are
+- **Has a choice of fonts:** Bold (the default), Light, Light (alt) and Small. They are
   bitmap fonts stored in the repo, so the sign looks the same whichever computer runs it.
 - **Has animation effects:** rainbow, colour cycle, blink, a marquee border, typing
   (a cursor types the text out, scrolling along as the line grows) and terminal (typing
