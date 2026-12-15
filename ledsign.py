@@ -152,6 +152,31 @@ def _draw_glyph(ch: str, font: ImageFont.ImageFont | ImageFont.FreeTypeFont,
     return None if box is None else img.crop((box[0], 0, box[2], HEIGHT))
 
 
+def _fit_glyph(ch: str, font: ImageFont.FreeTypeFont, y: int) -> Image.Image | None:
+    """Like _draw_glyph, for the fallback font. A symbol that would run off the
+    top or bottom of the panel (😀 is taller than a capital) is moved just far
+    enough to fit; one taller than the panel is first shrunk until it fits."""
+    while True:
+        img = Image.new("1", (60, 3 * HEIGHT), 0)  # room above and below the panel
+        draw = ImageDraw.Draw(img)
+        draw.fontmode = "1"
+        draw.text((10, HEIGHT + y), ch, font=font, fill=1)
+        box = img.getbbox()
+        if box is None:
+            return None
+        left, top, right, bottom = box
+        if bottom - top <= HEIGHT or font.size <= 6:
+            break
+        font = font.font_variant(size=font.size - 1)
+    if top < HEIGHT:              # sticks out above: top row of the panel
+        window = top
+    elif bottom > 2 * HEIGHT:     # sticks out below: bottom row of the panel
+        window = bottom - HEIGHT
+    else:                         # fits where it is
+        window = HEIGHT
+    return img.crop((left, window, right, window + HEIGHT))
+
+
 @functools.lru_cache(maxsize=None)
 def _fallback(key: str) -> tuple[ImageFont.FreeTypeFont, int, bytes | None] | None:
     """FALLBACK_FONT sized so its capital "H" is as tall as the bitmap font's,
@@ -166,7 +191,7 @@ def _fallback(key: str) -> tuple[ImageFont.FreeTypeFont, int, bytes | None] | No
         if bottom - top >= base - cap_top:
             break
     y = base - bottom
-    missing = _draw_glyph("\U0010FFFD", font, y)  # private-use: in no font
+    missing = _fit_glyph("\U0010FFFD", font, y)  # private-use: in no font
     return font, y, None if missing is None else missing.tobytes()
 
 
@@ -187,7 +212,7 @@ def _glyph(ch: str, key: str) -> Image.Image | None:
     if fb is None:
         return None
     font, y, missing = fb
-    g = _draw_glyph(ch, font, y)
+    g = _fit_glyph(ch, font, y)
     return None if g is None or g.tobytes() == missing else g
 
 
