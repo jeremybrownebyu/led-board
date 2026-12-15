@@ -50,6 +50,17 @@ def _find_font() -> str:
 
 FONT_PATH = _find_font()
 
+MONO_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",   # Debian/Ubuntu
+    "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono-Bold.ttf",  # Fedora
+    "/usr/share/fonts/TTF/DejaVuSansMono-Bold.ttf",               # Arch
+    "/System/Library/Fonts/Menlo.ttc",                            # macOS
+    "C:/Windows/Fonts/consolab.ttf",                              # Windows
+]
+# terminal font for the terminal and typing effects; falls back to the main font
+MONO_PATH = os.environ.get("LEDSIGN_MONO_FONT") or next(
+    (f for f in MONO_CANDIDATES if Path(f).exists()), FONT_PATH)
+
 
 def default_address() -> str | None:
     """Sign address from $LEDSIGN_ADDRESS, else "address" in data/config.json."""
@@ -203,10 +214,66 @@ def effect_frames(text: str, effect: str, color: str = "red") -> list[Image.Imag
             _border(img, f, "yellow" if color != "yellow" else "white")
             frames.append(img)
         return frames
+    if effect == "terminal":  # "$ " prompt, then the text types out
+        return typing_frames(text, color)
+    if effect == "typing":    # the same without the prompt
+        return typing_frames(text, color, prompt="")
     raise ValueError(f"unknown effect {effect}")
 
 
-EFFECTS = ["blink", "rainbow", "cycle", "marquee"]
+EFFECTS = ["blink", "rainbow", "cycle", "marquee", "terminal", "typing"]
+
+TYPE_CELL = 8          # px per character: 12 characters fit across the panel
+TYPE_FONT_SIZE = 13
+MAX_ANIM_FRAMES = 120
+
+
+def typing_frames(text: str, color: str = "white", prompt: str = "$ ",
+                  lead: int = 8, hold: int = 24, blink: int = 4) -> list[Image.Image]:
+    """A terminal line: a prompt, then `text` typed one character per frame
+    behind a block cursor. Once the line is wider than the panel, the view
+    slides along to keep the cursor in sight. The cursor blinks before
+    typing starts and after it ends. Long text types several characters per
+    frame so the animation stays under MAX_ANIM_FRAMES."""
+    font = ImageFont.truetype(MONO_PATH, TYPE_FONT_SIZE)
+    prompt_color = "cyan" if color == "green" else "green"
+    cursor_color = "white" if color != "white" else "yellow"
+    line = [(ch, prompt_color) for ch in prompt] + [(ch, color) for ch in text]
+    # glyph baseline: centre capital letters vertically
+    _, top, _, bottom = font.getbbox("H")
+    y = (HEIGHT - (bottom - top)) // 2 - top
+    cur_top, cur_bot = max(0, y + top - 1), min(HEIGHT - 1, y + bottom)
+
+    canvas = Image.new("RGB", ((len(line) + 2) * TYPE_CELL, HEIGHT))
+    draw = ImageDraw.Draw(canvas)
+    draw.fontmode = "1"
+    for i, (ch, c) in enumerate(line):
+        w = font.getlength(ch)
+        draw.text((i * TYPE_CELL + (TYPE_CELL - w) / 2, y), ch, font=font, fill=COLORS[c])
+
+    def frame(n_chars: int, cursor: bool) -> Image.Image:
+        """Show the prompt plus the first n_chars of text."""
+        pos = len(prompt) + n_chars           # cursor cell
+        cx = pos * TYPE_CELL
+        offset = max(0, cx + TYPE_CELL - WIDTH)
+        f = Image.new("RGB", (WIDTH, HEIGHT))
+        if cx > offset:   # only the characters typed so far
+            f.paste(canvas.crop((offset, 0, cx, HEIGHT)), (0, 0))
+        if cursor:
+            ImageDraw.Draw(f).rectangle((cx - offset + 1, cur_top, cx - offset + TYPE_CELL - 2, cur_bot),
+                                        fill=COLORS[cursor_color])
+        return f
+
+    frames = []
+    for i in range(lead):                         # cursor blinks at the empty prompt
+        frames.append(frame(0, (i // blink) % 2 == 0))
+    budget = MAX_ANIM_FRAMES - lead - hold
+    step = max(1, -(-len(text) // budget))        # characters per frame
+    for n in range(step, len(text) + step, step):
+        frames.append(frame(min(n, len(text)), True))
+    for i in range(hold):                         # then blinks after the last character
+        frames.append(frame(len(text), (i // blink) % 2 == 1))
+    return frames
 
 
 def gif_frames(path: str) -> list[Image.Image]:

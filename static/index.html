@@ -356,7 +356,10 @@ $("cust-text").oninput = (e) => {
   $("cust-show").disabled = $("cust-save").disabled = !custom.text.trim();
 };
 $("cust-mode").onchange = (e) => { custom.mode = e.target.value; updateCustomPreview(); };
-$("cust-effect").onchange = (e) => { custom.effect = e.target.value; renderCustom(); };
+// terminal and typing want a quick frame delay; other effects keep the default
+const effectSpeed = (fx) => (fx === "terminal" || fx === "typing" ? TYPING_DELAY : 512);
+const TYPING_DELAY = 120;
+$("cust-effect").onchange = (e) => { custom.effect = e.target.value; custom.speed = effectSpeed(custom.effect); renderCustom(); };
 $("cust-form").onsubmit = (e) => { e.preventDefault(); if (custom.text.trim()) setOverride(CUSTOM); };
 $("cust-save").onclick = () => {
   const t = custom.text.trim();
@@ -495,7 +498,7 @@ function renderMsgs() {
         el("button", { class: "sw", title: c, "aria-pressed": String(p.color === c), style: `background:${cssColor(c)}`,
                        onclick: () => change((p) => (p.color = c)) }))),
       isVid || isImg ? null : el("div", { class: "row" },
-        el("label", {}, "Animation", el("select", { onchange: (e) => change((p) => (p.effect = e.target.value)) },
+        el("label", {}, "Animation", el("select", { onchange: (e) => change((p) => { p.effect = e.target.value; if (p.speed === 512 || p.speed === TYPING_DELAY) p.speed = effectSpeed(p.effect); }) },
           S.options.effects.map((x) => el("option", { value: x, selected: p.effect === x }, x === "none" ? "None (text)" : x)))),
         p.effect === "none"
           ? el("label", {}, "Motion", el("select", { onchange: (e) => change((p) => (p.mode = e.target.value)) },

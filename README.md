@@ -13,7 +13,9 @@ replaces it with a small service on a computer near the sign. The service:
 - **Gives one-click overrides with a duration**, such as "Out for 1 hour" or "Busy until end
   of day". When the override ends, the sign goes back to the schedule.
 - **Shows any text.** Messages too long for the panel scroll automatically.
-- **Has animation effects:** rainbow, colour cycle, blink and a marquee border, plus the
+- **Has animation effects:** rainbow, colour cycle, blink, a marquee border, typing
+  (a cursor types the text out, scrolling along as the line grows) and terminal (typing
+  after a `$` prompt), plus the
   sign's built-in motions (scroll, snow, laser).
 - **Converts pictures and short videos** (PNG, JPEG, MP4, GIF…) into sign images or
   animations, with fit/fill/stretch, dithering, and background removal.
