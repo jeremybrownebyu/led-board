@@ -2,7 +2,10 @@
 
 ## Open
 
-(none)
+- Marquee border may touch the letters. Before the bitmap fonts (2026-12-15),
+  marquee drew its text at 11 px to stay clear of the chasing border; it now
+  uses the full-size chosen font. Check each font on the sign, especially Bold,
+  and shrink or pick a smaller font for marquee if they collide.
 
 ## Fixed
 
