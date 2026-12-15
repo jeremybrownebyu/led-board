@@ -2,15 +2,14 @@
 
 ## Open
 
-- **Kerning: "a" and "e" in "Teaching" run together.** (reported 2026-12-09)
-  Likely cause: `ledsign.render_text` draws DejaVu Sans Bold at 14 px with
-  anti-aliasing off. At that size the bold glyphs' side bearings round to 0 px,
-  so neighbouring letters can touch. Options: add 1 px letter spacing (draw
-  per character, which we already do, plus a spacing term), try a font
-  designed for small pixel sizes, or render 1 px smaller.
+(none)
 
 ## Fixed
 
+- Kerning: "a" and "e" in "Teaching" ran together, and gaps between letters
+  were uneven (1–4 columns) because outline fonts round unevenly at this size.
+  Fixed 2026-12-09 by switching to bundled bitmap fonts (`fonts/`) and placing
+  letters with exactly one blank column between them.
 - Schedule time fields lost focus after typing one digit (the table was rebuilt
   on every change). Fixed 2026-12-09.
 
@@ -21,6 +20,8 @@
 - Animation speed unit: previews assume ms per frame (`SPEED_MS` in `signd.py`).
 - Maximum animation frames the sign can store (UI allows up to 120).
 - Brightness command (`0x08`): never exercised.
+- Fonts: the four bundled fonts have only been checked in previews, not on the
+  physical sign.
 
 ## Parked
 

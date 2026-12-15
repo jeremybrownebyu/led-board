@@ -13,6 +13,8 @@ replaces it with a small service on a computer near the sign. The service:
 - **Gives one-click overrides with a duration**, such as "Out for 1 hour" or "Busy until end
   of day". When the override ends, the sign goes back to the schedule.
 - **Shows any text.** Messages too long for the panel scroll automatically.
+- **Has a choice of fonts:** Light (the default), Light (alt), Small and Bold. They are
+  bitmap fonts stored in the repo, so the sign looks the same whichever computer runs it.
 - **Has animation effects:** rainbow, colour cycle, blink, a marquee border, typing
   (a cursor types the text out, scrolling along as the line grows) and terminal (typing
   after a `$` prompt), plus the
@@ -123,6 +125,7 @@ service is running, because the sign allows one connection at a time.
 ```sh
 .venv/bin/python ledsign.py text "Please Knock" --color yellow --mode left
 .venv/bin/python ledsign.py anim "Busy" --effect rainbow
+.venv/bin/python ledsign.py text "Busy" --font bold    # light, light-alt, small, bold
 .venv/bin/python ledsign.py gif clip.gif
 .venv/bin/python ledsign.py brightness 128
 .venv/bin/python ledsign.py off
@@ -154,6 +157,7 @@ grids at the top of the file. Run it with the service up, and it is saved as a m
 | `signd.py` | The service: connection keeper, scheduler and web API |
 | `video.py` | Picture/video → sign frames (uses ffmpeg) |
 | `static/index.html` | The web page (no build step, no dependencies) |
+| `fonts/` | Bitmap fonts for the sign, their licences, and how to add more (`fonts/README.md`) |
 | `make_professor.py` | Example: original hand-drawn sprite animation |
 | `install-service.sh` | Installs the systemd user service (Linux only) |
 | `pyproject.toml`, `uv.lock` | Dependencies for uv (macOS setup) |
