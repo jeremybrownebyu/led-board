@@ -39,7 +39,8 @@ FONTS = {
 }
 DEFAULT_FONT = "bold"
 LETTER_GAP = 1   # blank LED columns between letters
-SPACE_WIDTH = 4  # blank LED columns for a space between words
+SPACE_WIDTH = 4  # minimum blank LED columns for a space between words
+SPACE_SCALE = 0.75  # word space, as a share of the font's own space width
 # Pillow's bitmap fonts only hold Latin-1, so swap common "smart" punctuation
 # for plain equivalents, which match the font better than a fallback glyph.
 _PLAIN = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"',
@@ -190,6 +191,13 @@ def _glyph(ch: str, key: str) -> Image.Image | None:
     return None if g is None or g.tobytes() == missing else g
 
 
+@functools.lru_cache(maxsize=None)
+def _space(key: str) -> int:
+    """Blank columns for a space: wider fonts get wider spaces. Less than the
+    font's own space, because letters are packed tighter than the font packs them."""
+    return max(SPACE_WIDTH, round(SPACE_SCALE * _font(key)[0].getlength(" ")))
+
+
 def _layout(text: str, font: str) -> tuple[list[tuple[int, int, Image.Image]], int]:
     """Place letters with exactly LETTER_GAP blank columns between them.
 
@@ -200,7 +208,7 @@ def _layout(text: str, font: str) -> tuple[list[tuple[int, int, Image.Image]], i
     for i, ch in enumerate(text.translate(_PLAIN)):
         g = _glyph(ch, font)
         if g is None:
-            x += SPACE_WIDTH
+            x += _space(font)
             prev_letter = False
             continue
         if prev_letter:
